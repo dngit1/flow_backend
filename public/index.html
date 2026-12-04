@@ -1941,11 +1941,11 @@
     // ===== ICT ENGINE END =====
 
     // Colours (taken from the Pine indicator) and how see-through each part is.
-    const ICT_COLORS = { bull: '#00c853', bear: '#ff5252', ivg: '#e0a3ff', failed: '#787b86' };   // IVG: a brighter violet than the old #b388ff so it stands out
+    const ICT_COLORS = { bull: '#00c853', bear: '#ff5252', ivg: '#b388ff', failed: '#787b86' };
     const ICT_LOOK = {
       bull: { c: ICT_COLORS.bull, border: 0.4, fill: 0.12, text: 0.75 },
       bear: { c: ICT_COLORS.bear, border: 0.4, fill: 0.12, text: 0.75 },
-      ivg: { c: ICT_COLORS.ivg, border: 1, fill: 0.3, text: 1 },
+      ivg: { c: ICT_COLORS.ivg, border: 0.6, fill: 0.18, text: 1 },
       failed: { c: ICT_COLORS.failed, border: 0.3, fill: 0.1, text: 1 },
     };
     function ictRgba(hex, alpha) {
@@ -4276,23 +4276,24 @@
         };
         const boxes = panel.ict.boxes.map((b) => {
           const look = ICT_LOOK[b.style];
-          const isIvg = b.style === 'ivg';
-          // an IVG gets a solid, thicker border and a stronger fill so it stands out from the dotted FVG boxes
-          const rect = isIvg
-            ? make('rect', { fill: ictRgba(look.c, look.fill), stroke: ictRgba(look.c, 1), 'stroke-width': 2.2 })
-            : make('rect', { fill: ictRgba(look.c, look.fill), stroke: ictRgba(look.c, Math.max(look.border, 0.9)), 'stroke-width': 1.5, 'stroke-dasharray': '0.1 3.5', 'stroke-linecap': 'round' });
-          const mid = make('line', { stroke: ictRgba(b.kind === 'ivg' ? ICT_COLORS.ivg : look.c, b.kind === 'ivg' ? 0.95 : 0.7), 'stroke-width': b.kind === 'ivg' ? 1.5 : 1, 'stroke-dasharray': '2 3' });
+          const rect = make('rect', { fill: ictRgba(look.c, look.fill), stroke: ictRgba(look.c, Math.max(look.border, 0.9)), 'stroke-width': 1.5, 'stroke-dasharray': '0.1 3.5', 'stroke-linecap': 'round' });
+          const mid = make('line', { stroke: ictRgba(b.kind === 'ivg' ? ICT_COLORS.ivg : look.c, 0.7), 'stroke-width': 1, 'stroke-dasharray': '2 3' });
           const text = make('text', { fill: ictRgba(look.c, look.text), 'text-anchor': 'end', 'dominant-baseline': 'central' });
-          if (isIvg) {
-            // bigger, bolder IVG label with a dark outline so it reads on any background
-            text.style.fontSize = '15px';
-            text.style.fontWeight = '800';
-            text.style.stroke = 'rgba(0, 0, 0, 0.9)';
-            text.style.strokeWidth = '3.5px';
-            text.style.paintOrder = 'stroke';
-            text.style.strokeLinejoin = 'round';
+          if (b.style === 'ivg' && /[▲▼]$/.test(b.text)) {
+            // only the arrow is emphasised: bigger, bolder and brighter, with a dark outline
+            text.textContent = b.text.slice(0, -1);
+            const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
+            arrow.textContent = b.text.slice(-1);
+            arrow.style.fontSize = '17px';
+            arrow.style.fontWeight = '800';
+            arrow.style.fill = '#e0a3ff';
+            arrow.style.stroke = 'rgba(0, 0, 0, 0.9)';
+            arrow.style.strokeWidth = '3px';
+            arrow.style.paintOrder = 'stroke';
+            text.appendChild(arrow);
+          } else {
+            text.textContent = b.text;
           }
-          text.textContent = b.text;
           return { b, rect, mid, text };
         });
         const breaks = panel.ict.breaks.map((m) => {
