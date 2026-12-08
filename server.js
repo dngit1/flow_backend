@@ -577,6 +577,11 @@ app.post('/api/alerts/test', auth.requireAuth, async (req, res) => {
     res.status(400).json({ error: err.message });
   }
 });
+// The page sends the symbols + timeframes on the owner's charts here (only an admin may - it steers the owner's Telegram).
+app.post('/api/alerts/watch', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+  await ivgAlerts.setAuto(req.body && req.body.enabled, req.body && req.body.items);
+  res.json(ivgAlerts.status());
+});
 ivgAlerts.start();
 
 // GET /api/premium-leaderboard - curated-symbol ranking by cumulative
