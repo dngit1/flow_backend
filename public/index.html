@@ -79,6 +79,16 @@
       overflow-y: auto;
     }
 
+    .alert-toast-wrap { position: fixed; top: 12px; right: 12px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .alert-toast { pointer-events: auto; background: #1b1530; border: 1px solid #b388ff; border-left: 5px solid #b388ff; color: #fff; border-radius: 8px; padding: 10px 14px; min-width: 240px; max-width: 360px; box-shadow: 0 6px 20px rgba(0,0,0,0.5); font-size: 13px; cursor: pointer; }
+    .alert-toast.bull { border-color: #00e676; border-left-color: #00e676; }
+    .alert-toast.bear { border-color: #ff5252; border-left-color: #ff5252; }
+    .alert-toast b { font-size: 14px; }
+    .alert-toast small { display: block; margin-top: 3px; color: #b8c0d4; }
+    #alerts-panel label.alert-row { display: flex; align-items: center; gap: 8px; margin: 7px 0; font-size: 13px; color: #e5e9f5; cursor: pointer; }
+    #alerts-panel .alert-note { margin-top: 10px; font-size: 11.5px; color: #8b93a7; line-height: 1.45; }
+    #alerts-panel .alert-actions { display: flex; gap: 8px; margin-top: 10px; }
+
     .leaderboard-panel.hidden {
       display: none;
     }
@@ -1209,6 +1219,23 @@
     </select>
 
     <div class="leaderboard-wrap">
+      <button id="alerts-btn" class="leaderboard-btn">&#128276; Alerts</button>
+      <div id="alerts-panel" class="leaderboard-panel hidden">
+        <h4>Alerts - new IVG</h4>
+        <label class="alert-row"><input type="checkbox" id="alert-on" /> Alerts on</label>
+        <label class="alert-row"><input type="checkbox" id="alert-sound" /> Sound</label>
+        <label class="alert-row"><input type="checkbox" id="alert-desktop" /> Desktop notification</label>
+        <label class="alert-row"><input type="checkbox" id="alert-bull" /> IVG &#9650; (bullish)</label>
+        <label class="alert-row"><input type="checkbox" id="alert-bear" /> IVG &#9660; (bearish)</label>
+        <div class="alert-actions">
+          <button id="alert-test-btn" class="leaderboard-btn">Test alert</button>
+          <button id="alert-tg-test-btn" class="leaderboard-btn">Test Telegram</button>
+        </div>
+        <div class="alert-note" id="alert-status">Fires when a candle closes and a new IVG forms on a chart that has ICT turned on. The browser tab has to stay open.</div>
+      </div>
+    </div>
+
+    <div class="leaderboard-wrap">
       <button id="leaderboard-btn" class="leaderboard-btn">Top Premium</button>
       <div id="leaderboard-panel" class="leaderboard-panel hidden">
         <h4>Top Option Premium Today</h4>
@@ -1935,10 +1962,94 @@
         if (z.why === 'failed') return { text: 'IVG (failed)', style: 'failed' };
         return { text: z.dir > 0 ? 'IVG ▲' : 'IVG ▼', style: 'ivg' };
       };
-      const boxes = [...ended, ...fvgs, ...ifvgs].map((z) => ({ kind: z.inv ? 'ivg' : 'fvg', dir: z.dir, top: z.top, bottom: z.bottom, x1: z.first, x2: z.end, ...look(z) }));
+      const boxes = [...ended, ...fvgs, ...ifvgs].map((z) => ({ kind: z.inv ? 'ivg' : 'fvg', dir: z.dir, top: z.top, bottom: z.bottom, x1: z.first, x2: z.end, born: z.born, ...look(z) }));
       return { boxes, breaks, last: lastBi };
     }
     // ===== ICT ENGINE END =====
+
+    // ---------------------------------------------------------------------------------------------------------------------------------
+    // ALERTS: a new IVG (an inversion gap that formed on the candle that just closed) -> toast + sound + desktop notification.
+    // Only charts that have ICT turned on are watched (the page runs the ICT engine only there). Server-side Telegram alerts are separate.
+    // ---------------------------------------------------------------------------------------------------------------------------------
+    const ALERT_DEFAULTS = { on: true, sound: true, desktop: true, bull: true, bear: true };
+    let alertSettings = { ...ALERT_DEFAULTS };
+    try { alertSettings = { ...ALERT_DEFAULTS, ...JSON.parse(localStorage.getItem('xnlflow:alerts') || '{}') }; } catch (e) { /* keep defaults */ }
+    function saveAlertSettings() { try { localStorage.setItem('xnlflow:alerts', JSON.stringify(alertSettings)); } catch (e) { /* storage unavailable */ } }
+
+    let alertAudio = null;
+    function unlockAlertAudio() { // browsers only allow sound after the person clicked something on the page
+      try {
+        if (!alertAudio) alertAudio = new (window.AudioContext || window.webkitAudioContext)();
+        if (alertAudio.state === 'suspended') alertAudio.resume();
+      } catch (e) { /* no audio */ }
+    }
+    document.addEventListener('click', unlockAlertAudio, { once: true });
+    function playAlertSound(dir) {
+      try {
+        unlockAlertAudio();
+        if (!alertAudio) return;
+        const notes = dir >= 0 ? [660, 880] : [880, 660]; // rising two-tone for bullish, falling for bearish
+        notes.forEach((freq, i) => {
+          const osc = alertAudio.createOscillator();
+          const gain = alertAudio.createGain();
+          const t0 = alertAudio.currentTime + i * 0.2;
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.28);
+          osc.connect(gain);
+          gain.connect(alertAudio.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.3);
+        });
+      } catch (e) { /* ignore */ }
+    }
+    function showAlertToast(title, body, dir) {
+      let wrap = document.getElementById('alert-toast-wrap');
+      if (!wrap) { wrap = document.createElement('div'); wrap.id = 'alert-toast-wrap'; wrap.className = 'alert-toast-wrap'; document.body.appendChild(wrap); }
+      const el = document.createElement('div');
+      el.className = 'alert-toast ' + (dir > 0 ? 'bull' : dir < 0 ? 'bear' : '');
+      const b = document.createElement('b'); b.textContent = title;
+      const s = document.createElement('small'); s.textContent = body;
+      el.appendChild(b); el.appendChild(s);
+      el.addEventListener('click', () => el.remove());
+      wrap.appendChild(el);
+      setTimeout(() => el.remove(), 20000);
+    }
+    function askDesktopPermission() {
+      if (!('Notification' in window) || Notification.permission !== 'default') return;
+      try { Notification.requestPermission(); } catch (e) { /* ignore */ }
+    }
+    function fireAlert(title, body, dir, tag) {
+      showAlertToast(title, body, dir);
+      if (alertSettings.sound) playAlertSound(dir);
+      if (alertSettings.desktop && 'Notification' in window && Notification.permission === 'granted') {
+        try { new Notification(title, { body, tag: tag || undefined, requireInteraction: false }); } catch (e) { /* ignore */ }
+      }
+    }
+    const alertSeen = new Set(); // symbol|timeframe|candle|zone - the same IVG on two charts alerts once
+    // closed = the closed candles, r = ictCompute(closed). Called by a chart after every recompute; `base` is that chart's own memory.
+    function checkIvgAlerts(panel, closed, r) {
+      if (!alertSettings.on || !closed.length) return;
+      const lastTime = closed[closed.length - 1].time;
+      const key = panel.symbol + '|' + panel.interval;
+      const base = panel.alertBase;
+      panel.alertBase = { key, lastTime };
+      if (!base || base.key !== key || lastTime <= base.lastTime) return; // first look after loading / another symbol or timeframe / the same candle again: nothing is new
+      for (const b of r.boxes) {
+        if (b.kind !== 'ivg' || b.style !== 'ivg' || b.born !== r.last) continue;
+        if (b.dir > 0 ? !alertSettings.bull : !alertSettings.bear) continue;
+        const id = key + '|' + lastTime + '|' + b.dir + '|' + b.top + '|' + b.bottom;
+        if (alertSeen.has(id)) continue;
+        alertSeen.add(id);
+        const arrow = b.dir > 0 ? '\u25B2' : '\u25BC';
+        const px = (v) => (Math.abs(v) >= 100 ? v.toFixed(2) : v.toFixed(3));
+        const title = 'IVG ' + arrow + '  ' + panel.symbol + ' ' + panel.interval;
+        const body = 'Zone ' + px(b.bottom) + ' - ' + px(b.top) + '  |  candle close ' + px(closed[closed.length - 1].close) + '  |  ' + new Date().toLocaleTimeString();
+        fireAlert(title, body, b.dir, id);
+      }
+    }
 
     // Colours (taken from the Pine indicator) and how see-through each part is.
     const ICT_COLORS = { bull: '#00c853', bear: '#ff5252', ivg: '#b388ff', failed: '#787b86' };
@@ -4253,6 +4364,7 @@
           const closed = ictClosedBars(candlestickSeries.data(), panel.intervalSeconds || 60, Math.floor(Date.now() / 1000));
           if (closed.length >= ICT_MIN_BARS) {
             const r = ictCompute(closed);
+            checkIvgAlerts(panel, closed, r);
             panel.ict = {
               boxes: r.boxes.map((b) => ({ ...b, t1: closed[b.x1].time, t2: closed[b.x2].time })),
               breaks: r.breaks.map((m) => ({ ...m, t1: closed[m.x1].time, t2: closed[m.x2].time, tm: closed[m.mid].time })),
@@ -5924,6 +6036,55 @@
         panel.style.right = '0';
       }
     }
+
+    // Alerts control
+    (function setupAlertsUi() {
+      const btn = document.getElementById('alerts-btn');
+      const box = document.getElementById('alerts-panel');
+      const statusEl = document.getElementById('alert-status');
+      const boxes = { on: 'alert-on', sound: 'alert-sound', desktop: 'alert-desktop', bull: 'alert-bull', bear: 'alert-bear' };
+      for (const k of Object.keys(boxes)) {
+        const el = document.getElementById(boxes[k]);
+        el.checked = !!alertSettings[k];
+        el.addEventListener('change', () => {
+          alertSettings[k] = el.checked;
+          saveAlertSettings();
+          if (el.checked && (k === 'sound' || k === 'on')) unlockAlertAudio();
+          if (el.checked && k === 'desktop') askDesktopPermission();
+        });
+      }
+      const setBtn = () => { btn.innerHTML = alertSettings.on ? '&#128276; Alerts' : '&#128277; Alerts off'; };
+      document.getElementById('alert-on').addEventListener('change', setBtn);
+      setBtn();
+      btn.addEventListener('click', () => {
+        unlockAlertAudio();
+        const opening = box.classList.contains('hidden');
+        box.classList.toggle('hidden');
+        if (opening) {
+          keepDropdownOnScreen(box);
+          fetch(`${BACKEND_HTTP}/api/alerts/status`, { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)).then((s) => {
+            if (!s) return;
+            statusEl.textContent = 'Fires when a candle closes and a new IVG forms on a chart that has ICT turned on (the tab has to stay open). ' +
+              (s.telegram ? 'Telegram (server): ON' + (s.watch && s.watch.length ? ' - watching ' + s.watch.join(', ') : ' - nothing in the watch list yet') + '.' : 'Telegram (server): not set up.');
+          }).catch(() => {});
+        }
+      });
+      document.getElementById('alert-test-btn').addEventListener('click', () => {
+        unlockAlertAudio();
+        askDesktopPermission();
+        const was = alertSettings.on;
+        fireAlert('IVG \u25B2  TEST 5min', 'This is what an alert looks like. Sound: ' + (alertSettings.sound ? 'on' : 'off') + ', desktop: ' + (alertSettings.desktop ? (('Notification' in window) ? Notification.permission : 'unsupported') : 'off'), 1, 'xnl-test');
+        alertSettings.on = was;
+      });
+      document.getElementById('alert-tg-test-btn').addEventListener('click', async () => {
+        statusEl.textContent = 'Sending a Telegram test message...';
+        try {
+          const r = await fetch(`${BACKEND_HTTP}/api/alerts/test`, { method: 'POST', credentials: 'include' });
+          const j = await r.json().catch(() => ({}));
+          statusEl.textContent = r.ok ? 'Telegram test sent - check your phone.' : 'Telegram test failed: ' + (j.error || r.status);
+        } catch (e) { statusEl.textContent = 'Telegram test failed: ' + e.message; }
+      });
+    })();
 
     document.getElementById('leaderboard-btn').addEventListener('click', () => {
       const panel = document.getElementById('leaderboard-panel');
