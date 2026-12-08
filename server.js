@@ -17,6 +17,7 @@ const { createFlowBuffer } = require('./lib/flowBuffer');
 const cache = require('./lib/cache');
 const flowHistory = require('./lib/flowHistory');
 const priceHistory = require('./lib/priceHistory');
+const { createIvgAlerts } = require('./lib/ivgAlerts');
 const auth = require('./lib/auth');
 const adminStats = require('./lib/adminStats');
 const bandwidthLog = require('./lib/bandwidthLog');
@@ -550,12 +551,33 @@ const futuresHub = createFuturesHub({
   }, // same "large print on the underlying" concept as stocks, same broadcast function
 });
 
-app.use('/api', auth.requireAuth, createDataProxyRouter({
+const dataProxyRouter = createDataProxyRouter({
   twelveDataKey: TWELVE_DATA_KEY,
   tradierToken: TRADIER_TOKEN,
   lastPriceOf,
   futuresHub,
-}));
+});
+app.use('/api', auth.requireAuth, dataProxyRouter);
+
+// IVG alerts to Telegram, from the server (works with every browser closed) - see lib/ivgAlerts.js for the settings.
+const ivgAlerts = createIvgAlerts({
+  getBars: dataProxyRouter.getBars,
+  resolveFrontMonth: (root) => futuresHub.resolveFrontMonth(root),
+  token: process.env.TELEGRAM_BOT_TOKEN,
+  chatId: process.env.TELEGRAM_CHAT_ID,
+  watchText: process.env.IVG_ALERT_WATCH,
+  dirs: String(process.env.IVG_ALERT_DIRS || 'both').toLowerCase(),
+});
+app.get('/api/alerts/status', auth.requireAuth, (req, res) => res.json(ivgAlerts.status()));
+app.post('/api/alerts/test', auth.requireAuth, async (req, res) => {
+  try {
+    await ivgAlerts.sendTest();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+ivgAlerts.start();
 
 // GET /api/premium-leaderboard - curated-symbol ranking by cumulative
 // option premium traded today. See tradierHub.js for the curated list
