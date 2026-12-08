@@ -1227,6 +1227,7 @@
         <label class="alert-row"><input type="checkbox" id="alert-desktop" /> Desktop notification</label>
         <label class="alert-row"><input type="checkbox" id="alert-bull" /> IVG &#9650; (bullish)</label>
         <label class="alert-row"><input type="checkbox" id="alert-bear" /> IVG &#9660; (bearish)</label>
+        <label class="alert-row" title="The server (Telegram) watches the symbol and timeframe shown on your charts, and keeps watching after you close the browser."><input type="checkbox" id="alert-follow" /> Telegram follows my charts</label>
         <div class="alert-actions">
           <button id="alert-test-btn" class="leaderboard-btn">Test alert</button>
           <button id="alert-tg-test-btn" class="leaderboard-btn">Test Telegram</button>
@@ -1971,7 +1972,7 @@
     // ALERTS: a new IVG (an inversion gap that formed on the candle that just closed) -> toast + sound + desktop notification.
     // Only charts that have ICT turned on are watched (the page runs the ICT engine only there). Server-side Telegram alerts are separate.
     // ---------------------------------------------------------------------------------------------------------------------------------
-    const ALERT_DEFAULTS = { on: true, sound: true, desktop: true, bull: true, bear: true };
+    const ALERT_DEFAULTS = { on: true, sound: true, desktop: true, bull: true, bear: true, follow: true };
     let alertSettings = { ...ALERT_DEFAULTS };
     try { alertSettings = { ...ALERT_DEFAULTS, ...JSON.parse(localStorage.getItem('xnlflow:alerts') || '{}') }; } catch (e) { /* keep defaults */ }
     function saveAlertSettings() { try { localStorage.setItem('xnlflow:alerts', JSON.stringify(alertSettings)); } catch (e) { /* storage unavailable */ } }
@@ -6042,7 +6043,7 @@
       const btn = document.getElementById('alerts-btn');
       const box = document.getElementById('alerts-panel');
       const statusEl = document.getElementById('alert-status');
-      const boxes = { on: 'alert-on', sound: 'alert-sound', desktop: 'alert-desktop', bull: 'alert-bull', bear: 'alert-bear' };
+      const boxes = { on: 'alert-on', sound: 'alert-sound', desktop: 'alert-desktop', bull: 'alert-bull', bear: 'alert-bear', follow: 'alert-follow' };
       for (const k of Object.keys(boxes)) {
         const el = document.getElementById(boxes[k]);
         el.checked = !!alertSettings[k];
@@ -6051,8 +6052,27 @@
           saveAlertSettings();
           if (el.checked && (k === 'sound' || k === 'on')) unlockAlertAudio();
           if (el.checked && k === 'desktop') askDesktopPermission();
+          if (k === 'follow') reportAlertWatch();
         });
       }
+      // Tells the server which symbols + timeframes are on the charts (checked every 10 s, sent only when something changed).
+      let lastWatchSig = '';
+      function reportAlertWatch() {
+        const items = [];
+        if (alertSettings.follow) {
+          panels.forEach((p, i) => {
+            if (i === 1 && LAYOUT_MODE === '1') return; // the second chart is hidden
+            if (p.symbol && p.interval) items.push({ symbol: p.symbol, interval: p.interval });
+          });
+        }
+        const body = JSON.stringify({ enabled: !!alertSettings.follow, items });
+        if (body === lastWatchSig) return;
+        fetch(`${BACKEND_HTTP}/api/alerts/watch`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body })
+          .then((r) => { if (r.ok) lastWatchSig = body; else console.warn('[alerts] chart list not sent:', r.status); })
+          .catch(() => {});
+      }
+      setTimeout(reportAlertWatch, 4000);
+      setInterval(reportAlertWatch, 10000);
       const setBtn = () => { btn.innerHTML = alertSettings.on ? '&#128276; Alerts' : '&#128277; Alerts off'; };
       document.getElementById('alert-on').addEventListener('change', setBtn);
       setBtn();
@@ -6065,7 +6085,7 @@
           fetch(`${BACKEND_HTTP}/api/alerts/status`, { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)).then((s) => {
             if (!s) return;
             statusEl.textContent = 'Fires when a candle closes and a new IVG forms on a chart that has ICT turned on (the tab has to stay open). ' +
-              (s.telegram ? 'Telegram (server): ON' + (s.watch && s.watch.length ? ' - watching ' + s.watch.join(', ') : ' - nothing in the watch list yet') + '.' : 'Telegram (server): not set up.');
+              (s.telegram ? 'Telegram (server): ON' + (s.watch && s.watch.length ? ' - watching ' + s.watch.join(', ') : ' - nothing watched yet') + (s.auto ? ' (following your charts).' : '.') : 'Telegram (server): not set up.');
           }).catch(() => {});
         }
       });
