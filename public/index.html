@@ -4927,10 +4927,10 @@
             return best;
           };
 
-          const callWall = topStrike(callVolumeByStrike);
-          const putWall = topStrike(putVolumeByStrike);
-          const gexCallWall = topStrike(callGexByStrike);
-          const gexPutWall = topStrike(putGexByStrike);
+          let callWall = topStrike(callVolumeByStrike);
+          let putWall = topStrike(putVolumeByStrike);
+          let gexCallWall = topStrike(callGexByStrike);
+          let gexPutWall = topStrike(putGexByStrike);
           const gexFlip = computeGammaFlip(callGexByStrike, putGexByStrike);
 
           // Magnet / Magnet Alt: unlike the walls and Flip above (blended
@@ -4947,7 +4947,7 @@
               magnetCombinedByStrike.set(o.strike, (magnetCombinedByStrike.get(o.strike) || 0) + gamma * oi * 100);
             }
           }
-          const gexMagnet = topStrike(magnetCombinedByStrike);
+          let gexMagnet = topStrike(magnetCombinedByStrike);
 
           const allStrikes = new Set([...callVolumeByStrike.keys(), ...putVolumeByStrike.keys()]);
           const sortedStrikes = [...allStrikes].sort((a, b) => a - b);
@@ -4986,6 +4986,17 @@
           for (let i = searchLowIdx; i < atmIdx; i++) {
             if ((totalVolumeByStrike.get(sortedStrikes[i]) || 0) >= areaThreshold) { lowArea = sortedStrikes[i]; break; }
           }
+
+          // Keep the Call Wall, Put Wall and Magnet INSIDE the Low Area - High Area band. The raw top strike over the whole chain can be a far-away round strike with huge open
+          // interest (SPX showed all three at 7000 while price was 7259 and the band was 7200-7300). If nothing falls inside the band the unrestricted strike is kept.
+          const inBand = (map) => new Map([...map].filter(([k]) => k >= lowArea && k <= highArea));
+          const rawLevels = { callWall, putWall, gexCallWall, gexPutWall, gexMagnet };
+          callWall = topStrike(inBand(callVolumeByStrike)) ?? callWall;
+          putWall = topStrike(inBand(putVolumeByStrike)) ?? putWall;
+          gexCallWall = topStrike(inBand(callGexByStrike)) ?? gexCallWall;
+          gexPutWall = topStrike(inBand(putGexByStrike)) ?? gexPutWall;
+          gexMagnet = topStrike(inBand(magnetCombinedByStrike)) ?? gexMagnet;
+          console.log(`[levels:${panel.symbol}] band ${lowArea}-${highArea}, raw (whole chain)`, rawLevels, 'used', { callWall, putWall, gexCallWall, gexPutWall, gexMagnet });
 
           const fmt = (n) => n >= 1000 ? `${(n / 1000).toFixed(0)}k` : `${n}`;
           const pctPair = (strike) => {
